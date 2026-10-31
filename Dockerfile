@@ -14,8 +14,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY pyproject.toml /app/
 
-RUN pip install --upgrade pip && \
-    pip install ".[dev]"
+# Install only runtime dependencies; the app runs from /app source, not as an
+# installed package (so README/sources are not needed at this layer).
+RUN python -c "import tomllib; print('\n'.join(tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies']))" > /tmp/requirements.txt && \
+    pip install -r /tmp/requirements.txt
 
 COPY . /app/
 
