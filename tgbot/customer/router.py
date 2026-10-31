@@ -18,3 +18,4 @@ customer_router = Router(name="customer_router")
 # @customer_router.message(Command("activate"))
 # async def activate_order(message: Message):
 #     ...
+

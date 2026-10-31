@@ -146,3 +146,4 @@ http://canva-admin.viethapremium.site {
 | `/sweep` | Quét & kick toàn bộ thành viên hết hạn | Operator |
 | `/scan [team_id\|all]` | Quét đồng bộ team thật từ Canva | Operator |
 | `/pause <team_id>`, `/resume <team_id>` | Tạm dừng / Mở lại nhận khách vào team | Operator |
+

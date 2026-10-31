@@ -18,3 +18,4 @@ Tài liệu này ghi nhận các yêu cầu mở rộng, bổ sung endpoint, l�
 
 - **Hiện tại**: Thống kê số lượng theo `GET /v1/health` (database stats) và tính theo `GET /v1/invites`.
 - **Đề xuất**: Cung cấp endpoint tổng hợp thống kê số đơn theo ngày/tuần/tháng (ví dụ `GET /v1/stats/overview`).
+
