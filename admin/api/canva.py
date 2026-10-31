@@ -1,0 +1,611 @@
+from fastapi import APIRouter, Depends, Form, Query, Request
+from sqlalchemy.orm import Session
+
+from admin.schemas import (
+    CancelRequest,
+    DeletePendingRequest,
+    DirectTeamInviteRequest,
+    ErrorResponse,
+    InviteCreateRequest,
+    InviteCreateResponse,
+    ManualResolveRequest,
+    MemberExpirationUpdateRequest,
+    OpsPauseRequest,
+    OrderExtendRequest,
+    ReinviteRequest,
+    RemoveMemberRequest,
+    SessionImportJsonRequest,
+    StockResponse,
+    TeamCreateRequest,
+)
+from core.audit import record_audit
+from core.auth import check_user_permission, get_client_ip, require_permission
+from core.canva_client import canva_client
+from core.database import get_db
+from core.models import User
+
+router = APIRouter(prefix="/canva", tags=["Canva"])
+
+
+# --- Health & Stock ---
+@router.get(
+    "/health",
+    operation_id="canva_get_health",
+    responses={403: {"model": ErrorResponse}},
+)
+async def get_canva_health(
+    pool: str = "canva_default",
+    check_itoken: bool = True,
+    current_user: User = Depends(require_permission("canva:read")),
+):
+    return await canva_client.get_health(pool=pool, check_itoken=check_itoken)
+
+
+@router.get(
+    "/stock",
+    response_model=StockResponse,
+    operation_id="canva_get_stock",
+    responses={403: {"model": ErrorResponse}},
+)
+async def get_canva_stock(
+    pool: str = "canva_default",
+    current_user: User = Depends(require_permission("canva:read")),
+):
+    return await canva_client.get_stock(pool=pool)
+
+
+# --- Sessions (Canva Accounts) ---
+@router.get(
+    "/sessions",
+    operation_id="canva_get_sessions",
+    responses={403: {"model": ErrorResponse}},
+)
+async def get_canva_sessions(
+    current_user: User = Depends(require_permission("canva:admin_mutate")),
+):
+    return await canva_client.get_sessions()
+
+
+@router.post(
+    "/sessions/import-form",
+    operation_id="canva_import_session_form",
+    responses={400: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
+)
+async def import_session_form(
+    request: Request,
+    raw_cookie: str = Form(...),
+    external_team_id: str | None = Form(None),
+    label: str | None = Form(None),
+    owner_email: str | None = Form(None),
+    owner_name: str | None = Form(None),
+    pool: str = Form("canva_default"),
+    current_user: User = Depends(require_permission("canva:admin_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.import_session_form(
+        raw_cookie=raw_cookie,
+        external_team_id=external_team_id,
+        label=label,
+        owner_email=owner_email,
+        owner_name=owner_name,
+        pool=pool,
+    )
+    # Mask raw cookie: only audit that cookie was imported
+    record_audit(
+        db,
+        action="canva.session_import",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=label or owner_email or external_team_id,
+        payload={"label": label, "pool": pool, "external_team_id": external_team_id, "cookie": "[MASKED]"},
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.post(
+    "/sessions/import",
+    operation_id="canva_import_session_json",
+    responses={400: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
+)
+async def import_session_json(
+    req: SessionImportJsonRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:admin_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.import_session(req.model_dump())
+    record_audit(
+        db,
+        action="canva.session_import",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=req.label or req.owner_email or req.external_team_id,
+        payload={"label": req.label, "pool": req.pool, "external_team_id": req.external_team_id, "cookie": "[MASKED]"},
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.post(
+    "/sessions/{account_id}/pause-all-teams",
+    operation_id="canva_pause_all_teams",
+    responses={403: {"model": ErrorResponse}},
+)
+async def pause_all_teams(
+    account_id: int,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:team_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.pause_all_teams(account_id)
+    record_audit(
+        db,
+        action="canva.account_pause_all_teams",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=f"account:{account_id}",
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+# --- Teams & Members ---
+@router.get(
+    "/teams",
+    operation_id="canva_get_teams",
+    responses={403: {"model": ErrorResponse}},
+)
+async def get_canva_teams(
+    pool: str | None = Query(default=None),
+    include_inactive: bool = Query(default=True),
+    include_roster: bool = Query(default=False),
+    current_user: User = Depends(require_permission("canva:read")),
+):
+    return await canva_client.get_teams(
+        pool=pool,
+        include_inactive=include_inactive,
+        include_roster=include_roster,
+    )
+
+
+@router.post(
+    "/teams",
+    operation_id="canva_create_team",
+    responses={400: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
+)
+async def create_canva_team(
+    req: TeamCreateRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:admin_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.create_team(req.model_dump())
+    record_audit(
+        db,
+        action="canva.team_create",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=req.team_name,
+        payload=req.model_dump(),
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.post(
+    "/teams/scan-all",
+    operation_id="canva_scan_all_teams",
+    responses={403: {"model": ErrorResponse}},
+)
+async def scan_all_teams(
+    request: Request,
+    current_user: User = Depends(require_permission("canva:team_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.scan_all_teams()
+    record_audit(
+        db,
+        action="canva.scan_all",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.post(
+    "/teams/{team_id}/scan",
+    operation_id="canva_scan_team",
+    responses={403: {"model": ErrorResponse}},
+)
+async def scan_team(
+    team_id: str,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:team_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.scan_team(team_id)
+    record_audit(
+        db,
+        action="canva.team_scan",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=f"team:{team_id}",
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.get(
+    "/teams/{team_id}/roster",
+    operation_id="canva_get_team_roster",
+    responses={403: {"model": ErrorResponse}},
+)
+async def get_team_roster(
+    team_id: str,
+    current_user: User = Depends(require_permission("canva:read")),
+):
+    return await canva_client.get_roster(team_id)
+
+
+@router.post(
+    "/teams/{team_id}/ops-pause",
+    operation_id="canva_pause_team",
+    responses={403: {"model": ErrorResponse}},
+)
+async def pause_team(
+    team_id: str,
+    req: OpsPauseRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:team_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.pause_team(team_id, ops_paused=req.ops_paused, reason=req.reason)
+    action_name = "canva.team_pause" if req.ops_paused else "canva.team_resume"
+    record_audit(
+        db,
+        action=action_name,
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=f"team:{team_id}",
+        payload=req.model_dump(),
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.post(
+    "/teams/{team_id}/invite",
+    operation_id="canva_direct_team_invite",
+    responses={403: {"model": ErrorResponse}},
+)
+async def direct_team_invite(
+    team_id: str,
+    req: DirectTeamInviteRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:invite_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.direct_invite(team_id, req.model_dump())
+    record_audit(
+        db,
+        action="canva.direct_invite",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=f"team:{team_id}, email:{req.email}",
+        payload=req.model_dump(),
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.post(
+    "/teams/{team_id}/pending/delete",
+    operation_id="canva_delete_pending_invite",
+    responses={403: {"model": ErrorResponse}},
+)
+async def delete_pending_invite(
+    team_id: str,
+    req: DeletePendingRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:member_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.delete_pending_invite(team_id, req.email)
+    record_audit(
+        db,
+        action="canva.pending_delete",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=f"team:{team_id}, email:{req.email}",
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.post(
+    "/teams/{team_id}/members/remove",
+    operation_id="canva_remove_member",
+    responses={403: {"model": ErrorResponse}},
+)
+async def remove_member(
+    team_id: str,
+    req: RemoveMemberRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:member_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.remove_member(team_id, user_id=req.user_id, email=req.email)
+    record_audit(
+        db,
+        action="canva.member_remove",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=f"team:{team_id}, user:{req.user_id or req.email}",
+        payload=req.model_dump(),
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.post(
+    "/teams/{team_id}/members/expiration",
+    operation_id="canva_update_member_expiration",
+    responses={403: {"model": ErrorResponse}},
+)
+async def update_member_expiration(
+    team_id: str,
+    req: MemberExpirationUpdateRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:member_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.update_member_expiration(team_id, req.model_dump())
+    record_audit(
+        db,
+        action="canva.member_expiration",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=f"team:{team_id}, email:{req.email}",
+        payload=req.model_dump(),
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.get(
+    "/members/expiring",
+    operation_id="canva_get_expiring_members",
+    responses={403: {"model": ErrorResponse}},
+)
+async def get_expiring_members(
+    within_days: int | None = Query(default=None),
+    expired_only: bool = Query(default=False),
+    team_id: str | None = Query(default=None),
+    current_user: User = Depends(require_permission("canva:read")),
+):
+    return await canva_client.get_expiring_members(
+        within_days=within_days,
+        expired_only=expired_only,
+        team_id=team_id,
+    )
+
+
+@router.post(
+    "/members/expire-sweep",
+    operation_id="canva_sweep_expired_members",
+    responses={403: {"model": ErrorResponse}},
+)
+async def sweep_expired_members(
+    request: Request,
+    current_user: User = Depends(require_permission("canva:member_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.sweep_expired_members()
+    record_audit(
+        db,
+        action="canva.expire_sweep",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+# --- Invites (Orders) ---
+@router.get(
+    "/invites",
+    operation_id="canva_get_invites",
+    responses={403: {"model": ErrorResponse}},
+)
+async def get_canva_invites(
+    status: str | None = Query(default=None),
+    pool: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=200),
+    reveal: bool = Query(default=False),
+    current_user: User = Depends(require_permission("canva:read")),
+):
+    # Enforce permission check for email reveal
+    can_reveal = check_user_permission(current_user, "canva:email_reveal")
+    effective_reveal = reveal and can_reveal
+    return await canva_client.get_invites(
+        status=status,
+        pool=pool,
+        q=q,
+        limit=limit,
+        reveal=effective_reveal,
+    )
+
+
+@router.post(
+    "/invites",
+    response_model=InviteCreateResponse,
+    operation_id="canva_create_invite",
+    responses={400: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+)
+async def create_invite(
+    req: InviteCreateRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:invite_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.create_invite(req.model_dump())
+    record_audit(
+        db,
+        action="canva.invite_create",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=f"order:{req.order_code}, email:{req.email}",
+        payload=req.model_dump(),
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.get(
+    "/invites/{order_code}",
+    operation_id="canva_get_invite_detail",
+    responses={403: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+)
+async def get_invite_detail(
+    order_code: str,
+    current_user: User = Depends(require_permission("canva:read")),
+):
+    return await canva_client.get_invite(order_code)
+
+
+@router.post(
+    "/invites/{order_code}/reinvite",
+    response_model=InviteCreateResponse,
+    operation_id="canva_reinvite",
+    responses={403: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+)
+async def reinvite(
+    order_code: str,
+    req: ReinviteRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:invite_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.reinvite(order_code, req.model_dump())
+    record_audit(
+        db,
+        action="canva.invite_reinvite",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=f"order:{order_code}, email:{req.email}",
+        payload=req.model_dump(),
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.post(
+    "/invites/{order_code}/extend",
+    operation_id="canva_extend_invite",
+    responses={403: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+)
+async def extend_invite(
+    order_code: str,
+    req: OrderExtendRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:invite_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.extend_invite(order_code, req.model_dump())
+    record_audit(
+        db,
+        action="canva.invite_extend",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=f"order:{order_code}",
+        payload=req.model_dump(),
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.post(
+    "/invites/{order_code}/cancel",
+    operation_id="canva_cancel_invite",
+    responses={403: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+)
+async def cancel_invite(
+    order_code: str,
+    req: CancelRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:invite_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.cancel_invite(order_code, pool=req.pool)
+    record_audit(
+        db,
+        action="canva.invite_cancel",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=f"order:{order_code}",
+        payload=req.model_dump(),
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.post(
+    "/invites/{order_code}/resolve",
+    operation_id="canva_resolve_invite",
+    responses={403: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+)
+async def resolve_invite(
+    order_code: str,
+    req: ManualResolveRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:invite_mutate")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.resolve_invite(order_code, resolution=req.resolution, note=req.note)
+    record_audit(
+        db,
+        action="canva.invite_resolve",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=f"order:{order_code}",
+        payload=req.model_dump(),
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
