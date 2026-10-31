@@ -16,7 +16,10 @@ services:
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/healthz"]
 
+  # Opt-in: only starts when COMPOSE_PROFILES=bot is set in .env
+  # (requires TELEGRAM_BOT_TOKEN; otherwise it exits and restart-loops).
   tgbot:
+    profiles: ["bot"]
     build: .
     container_name: vhps-canva-tgbot
     restart: unless-stopped
