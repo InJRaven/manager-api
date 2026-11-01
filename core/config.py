@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     CANVA_API_URL: str = Field(default="http://vhps-canva-api:8080/v1")
     CANVA_API_SECRET: str = Field(default="")
     CANVA_EVENT_SECRET: str = Field(default="")
-    CANVA_DEFAULT_POOL: str = Field(default="canva_default")
+    CANVA_DEFAULT_POOL: str = Field(default="PRO")
 
     EVENT_POLL_SECONDS: int = Field(default=60)
     TELEGRAM_BOT_TOKEN: str = Field(default="")
