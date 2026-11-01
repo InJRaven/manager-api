@@ -9,6 +9,7 @@ from admin.schemas import (
     InviteCreateRequest,
     InviteCreateResponse,
     ManualResolveRequest,
+    MemberCustomerUpdateRequest,
     MemberExpirationUpdateRequest,
     OpsPauseRequest,
     OrderExtendRequest,
@@ -363,6 +364,35 @@ async def remove_member(
         username=current_user.username,
         target=f"team:{team_id}, user:{req.user_id or req.email}",
         payload=req.model_dump(mode="json", exclude_none=True),
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.post(
+    "/teams/{team_id}/members/customer",
+    operation_id="canva_update_member_customer",
+    responses={403: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+)
+async def update_member_customer(
+    team_id: str,
+    req: MemberCustomerUpdateRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:member_mutate")),
+    db: Session = Depends(get_db),
+):
+    """Admin-facing customer name for a seat; stored in the service DB only, not on Canva."""
+    payload = req.model_dump(mode="json")
+    result = await canva_client.update_member_customer(team_id, payload)
+    record_audit(
+        db,
+        action="canva.member_customer",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=f"team:{team_id}, email:{req.email}",
+        payload=payload,
         ip=get_client_ip(request),
         result="success",
     )

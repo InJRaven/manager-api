@@ -236,6 +236,11 @@ class RemoveMemberRequest(BaseModel):
     email: str | None = None
 
 
+class MemberCustomerUpdateRequest(BaseModel):
+    email: str
+    customer_name: str | None = Field(default=None, max_length=200)
+
+
 class MemberExpirationUpdateRequest(BaseModel):
     email: str
     subscription_days: int | None = Field(default=None, ge=0)

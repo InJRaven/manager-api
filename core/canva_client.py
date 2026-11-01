@@ -20,6 +20,7 @@ ERROR_TRANSLATIONS: dict[str, str] = {
     "order_busy": "Đơn hàng đang được xử lý, vui lòng thử lại sau giây lát",
     "unauthorized": "Không có quyền truy cập Canva Service (X-API-Key không đúng)",
     "reinvite_not_expired": "Chỉ mời lại được đơn đã hết hạn (expired)",
+    "member_not_found": "Không tìm thấy thành viên này trong team (hãy quét lại roster)",
 }
 
 # Some service routes (e.g. direct team invite) return the admission error's
@@ -308,6 +309,19 @@ class CanvaClient:
             try:
                 resp = await client.post(
                     f"{self.base_url}/teams/{team_id}/members/remove",
+                    json=payload,
+                    headers=self._headers(),
+                )
+                resp.raise_for_status()
+                return resp.json()
+            except httpx.HTTPStatusError as e:
+                self._handle_error(e)
+
+    async def update_member_customer(self, team_id: str | int, payload: dict[str, Any]) -> dict[str, Any]:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            try:
+                resp = await client.post(
+                    f"{self.base_url}/teams/{team_id}/members/customer",
                     json=payload,
                     headers=self._headers(),
                 )
