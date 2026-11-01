@@ -19,7 +19,19 @@ ERROR_TRANSLATIONS: dict[str, str] = {
     "manual_intervention": "Đơn hàng cần admin can thiệp thủ công",
     "order_busy": "Đơn hàng đang được xử lý, vui lòng thử lại sau giây lát",
     "unauthorized": "Không có quyền truy cập Canva Service (X-API-Key không đúng)",
+    "reinvite_not_expired": "Chỉ mời lại được đơn đã hết hạn (expired)",
 }
+
+# Some service routes (e.g. direct team invite) return the admission error's
+# free text as `detail` instead of a code; map it back to a stable code.
+DETAIL_TEXT_CODES: tuple[tuple[str, str], ...] = (
+    ("is already a live member", "already_member"),
+    ("already has an active invite", "email_active"),
+    ("is already closed", "order_closed"),
+    ("already used with a different email/pool", "idempotency_conflict"),
+    ("has no expired attempt", "reinvite_not_expired"),
+    ("is already joined", "already_joined"),
+)
 
 
 class CanvaServiceError(Exception):
@@ -58,6 +70,9 @@ class CanvaClient:
                     code = raw_detail.get("code", "upstream_error")
         except Exception:
             code = f"http_{exc.response.status_code}"
+
+        if code not in ERROR_TRANSLATIONS:
+            code = next((c for text, c in DETAIL_TEXT_CODES if text in code), code)
 
         message = ERROR_TRANSLATIONS.get(code, f"Lỗi từ Canva Service ({code})")
         raise CanvaServiceError(
