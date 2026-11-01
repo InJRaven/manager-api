@@ -116,7 +116,7 @@ async def import_session_json(
     current_user: User = Depends(require_permission("canva:admin_mutate")),
     db: Session = Depends(get_db),
 ):
-    result = await canva_client.import_session(req.model_dump())
+    result = await canva_client.import_session(req.model_dump(mode="json", exclude_none=True))
     record_audit(
         db,
         action="canva.session_import",
@@ -186,7 +186,7 @@ async def create_canva_team(
     current_user: User = Depends(require_permission("canva:admin_mutate")),
     db: Session = Depends(get_db),
 ):
-    result = await canva_client.create_team(req.model_dump())
+    result = await canva_client.create_team(req.model_dump(mode="json", exclude_none=True))
     record_audit(
         db,
         action="canva.team_create",
@@ -194,7 +194,7 @@ async def create_canva_team(
         user_id=current_user.id,
         username=current_user.username,
         target=req.team_name,
-        payload=req.model_dump(),
+        payload=req.model_dump(mode="json", exclude_none=True),
         ip=get_client_ip(request),
         result="success",
     )
@@ -282,7 +282,7 @@ async def pause_team(
         user_id=current_user.id,
         username=current_user.username,
         target=f"team:{team_id}",
-        payload=req.model_dump(),
+        payload=req.model_dump(mode="json", exclude_none=True),
         ip=get_client_ip(request),
         result="success",
     )
@@ -301,7 +301,7 @@ async def direct_team_invite(
     current_user: User = Depends(require_permission("canva:invite_mutate")),
     db: Session = Depends(get_db),
 ):
-    result = await canva_client.direct_invite(team_id, req.model_dump())
+    result = await canva_client.direct_invite(team_id, req.model_dump(mode="json", exclude_none=True))
     record_audit(
         db,
         action="canva.direct_invite",
@@ -309,7 +309,7 @@ async def direct_team_invite(
         user_id=current_user.id,
         username=current_user.username,
         target=f"team:{team_id}, email:{req.email}",
-        payload=req.model_dump(),
+        payload=req.model_dump(mode="json", exclude_none=True),
         ip=get_client_ip(request),
         result="success",
     )
@@ -362,7 +362,7 @@ async def remove_member(
         user_id=current_user.id,
         username=current_user.username,
         target=f"team:{team_id}, user:{req.user_id or req.email}",
-        payload=req.model_dump(),
+        payload=req.model_dump(mode="json", exclude_none=True),
         ip=get_client_ip(request),
         result="success",
     )
@@ -381,7 +381,7 @@ async def update_member_expiration(
     current_user: User = Depends(require_permission("canva:member_mutate")),
     db: Session = Depends(get_db),
 ):
-    result = await canva_client.update_member_expiration(team_id, req.model_dump())
+    result = await canva_client.update_member_expiration(team_id, req.model_dump(mode="json", exclude_none=True))
     record_audit(
         db,
         action="canva.member_expiration",
@@ -389,7 +389,7 @@ async def update_member_expiration(
         user_id=current_user.id,
         username=current_user.username,
         target=f"team:{team_id}, email:{req.email}",
-        payload=req.model_dump(),
+        payload=req.model_dump(mode="json", exclude_none=True),
         ip=get_client_ip(request),
         result="success",
     )
@@ -475,7 +475,7 @@ async def create_invite(
     current_user: User = Depends(require_permission("canva:invite_mutate")),
     db: Session = Depends(get_db),
 ):
-    result = await canva_client.create_invite(req.model_dump())
+    result = await canva_client.create_invite(req.model_dump(mode="json", exclude_none=True))
     record_audit(
         db,
         action="canva.invite_create",
@@ -483,7 +483,7 @@ async def create_invite(
         user_id=current_user.id,
         username=current_user.username,
         target=f"order:{req.order_code}, email:{req.email}",
-        payload=req.model_dump(),
+        payload=req.model_dump(mode="json", exclude_none=True),
         ip=get_client_ip(request),
         result="success",
     )
@@ -515,7 +515,7 @@ async def reinvite(
     current_user: User = Depends(require_permission("canva:invite_mutate")),
     db: Session = Depends(get_db),
 ):
-    result = await canva_client.reinvite(order_code, req.model_dump())
+    result = await canva_client.reinvite(order_code, req.model_dump(mode="json", exclude_none=True))
     record_audit(
         db,
         action="canva.invite_reinvite",
@@ -523,7 +523,7 @@ async def reinvite(
         user_id=current_user.id,
         username=current_user.username,
         target=f"order:{order_code}, email:{req.email}",
-        payload=req.model_dump(),
+        payload=req.model_dump(mode="json", exclude_none=True),
         ip=get_client_ip(request),
         result="success",
     )
@@ -542,7 +542,7 @@ async def extend_invite(
     current_user: User = Depends(require_permission("canva:invite_mutate")),
     db: Session = Depends(get_db),
 ):
-    result = await canva_client.extend_invite(order_code, req.model_dump())
+    result = await canva_client.extend_invite(order_code, req.model_dump(mode="json", exclude_none=True))
     record_audit(
         db,
         action="canva.invite_extend",
@@ -550,7 +550,7 @@ async def extend_invite(
         user_id=current_user.id,
         username=current_user.username,
         target=f"order:{order_code}",
-        payload=req.model_dump(),
+        payload=req.model_dump(mode="json", exclude_none=True),
         ip=get_client_ip(request),
         result="success",
     )
@@ -577,7 +577,7 @@ async def cancel_invite(
         user_id=current_user.id,
         username=current_user.username,
         target=f"order:{order_code}",
-        payload=req.model_dump(),
+        payload=req.model_dump(mode="json", exclude_none=True),
         ip=get_client_ip(request),
         result="success",
     )
@@ -604,7 +604,7 @@ async def resolve_invite(
         user_id=current_user.id,
         username=current_user.username,
         target=f"order:{order_code}",
-        payload=req.model_dump(),
+        payload=req.model_dump(mode="json", exclude_none=True),
         ip=get_client_ip(request),
         result="success",
     )
