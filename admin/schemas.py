@@ -168,8 +168,8 @@ class InviteCreateRequest(BaseModel):
     user_ref: str | None = None
     pool: str = "canva_default"
     run_immediately: bool = False
-    subscription_days: int | None = Field(default=None, ge=1)
-    duration_days: int | None = Field(default=None, ge=1)
+    subscription_days: int | None = Field(default=None, ge=0)
+    duration_days: int | None = Field(default=None, ge=0)
 
 
 class InviteCreateResponse(BaseModel):
@@ -223,8 +223,8 @@ class DirectTeamInviteRequest(BaseModel):
     email: EmailStr
     order_code: str | None = None
     role: str = "B"
-    subscription_days: int | None = Field(default=None, ge=1)
-    duration_days: int | None = Field(default=None, ge=1)
+    subscription_days: int | None = Field(default=None, ge=0)
+    duration_days: int | None = Field(default=None, ge=0)
 
 
 class DeletePendingRequest(BaseModel):
