@@ -47,11 +47,21 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(..., min_length=8, max_length=128)
 
 
+class ShopRef(BaseModel):
+    id: int
+    code: str
+    name: str
+
+
 class UserProfileResponse(BaseModel):
     id: int
     username: str
     role: str
+    role_name: str | None = None
     permissions: list[str]
+    # None for the main admin, who sees every shop.
+    shop: ShopRef | None = None
+    is_super_admin: bool = False
     totp_enabled: bool
     is_active: bool
     created_at: datetime
@@ -65,10 +75,12 @@ class UserCreateRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=64)
     password: str = Field(..., min_length=8, max_length=128)
     role: str = Field(default="viewer")
+    shop_id: int | None = None
 
 
 class UserUpdateRequest(BaseModel):
     role: str | None = None
+    shop_id: int | None = None
     is_active: bool | None = None
 
 
@@ -80,6 +92,7 @@ class UserListItem(BaseModel):
     id: int
     username: str
     role: str
+    shop: ShopRef | None = None
     is_active: bool
     totp_enabled: bool
     created_at: datetime
@@ -90,6 +103,53 @@ class UserListItem(BaseModel):
 class UserListResponse(BaseModel):
     users: list[UserListItem]
     total: int
+
+
+# --- Roles / Permissions / Shops ---
+class PermissionItem(BaseModel):
+    code: str
+    name: str
+    module: str
+
+
+class RoleItem(BaseModel):
+    code: str
+    name: str
+    description: str | None = None
+    is_system: bool
+    permissions: list[str]
+    user_count: int = 0
+
+
+class RoleCreateRequest(BaseModel):
+    code: str = Field(..., pattern=r"^[a-z][a-z0-9_]{1,31}$")
+    name: str = Field(..., min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=500)
+    permissions: list[str] = Field(default_factory=list)
+
+
+class RoleUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=500)
+    permissions: list[str] | None = None
+
+
+class ShopItem(BaseModel):
+    id: int
+    code: str
+    name: str
+    is_active: bool
+    user_count: int = 0
+
+
+class ShopCreateRequest(BaseModel):
+    code: str = Field(..., pattern=r"^[A-Z][A-Z0-9_]{1,31}$")
+    name: str = Field(..., min_length=1, max_length=128)
+
+
+class ShopUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    is_active: bool | None = None
 
 
 # --- Audit Log Schemas ---

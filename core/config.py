@@ -13,6 +13,10 @@ class Settings(BaseSettings):
 
     ADMIN_ENV: str = Field(default="prod", description="'dev' enables /api/docs and OpenAPI UI")
     ADMIN_DB_PATH: str = Field(default="data/admin.db")
+    DATABASE_URL: str = Field(
+        default="",
+        description="Shared PostgreSQL, e.g. postgresql+psycopg://user:pass@postgres:5432/vhps. Empty = SQLite at ADMIN_DB_PATH.",
+    )
     ADMIN_SESSION_SECRET: str = Field(default="default-insecure-secret-key-change-me-12345")
     ADMIN_TIMEZONE: str = Field(default="Asia/Ho_Chi_Minh")
 
@@ -42,6 +46,10 @@ class Settings(BaseSettings):
             if s.isdigit():
                 res.append(int(s))
         return res
+
+    @property
+    def database_url(self) -> str:
+        return self.DATABASE_URL.strip() or self.sqlite_url
 
     @property
     def sqlite_url(self) -> str:

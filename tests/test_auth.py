@@ -55,7 +55,7 @@ def test_brute_force_lock(client, seed_users):
     assert "khóa" in data.get("message", "").lower() or "khóa" in data.get("detail", "").lower()
 
 
-def test_csrf_protection_on_mutating_request(client, seed_users, db_session):
+def test_csrf_protection_on_mutating_request(client, seed_users, shops, db_session):
     owner = seed_users["owner"]
     sess_id, csrf_token = create_user_session(db_session, owner)
 
@@ -71,7 +71,7 @@ def test_csrf_protection_on_mutating_request(client, seed_users, db_session):
     client.cookies.set("csrf_token", csrf_token)
     resp = client.post(
         "/api/users",
-        json={"username": "newuser", "password": "Password123!", "role": "viewer"},
+        json={"username": "newuser", "password": "Password123!", "role": "viewer", "shop_id": shops["TU"].id},
         headers={"X-CSRF-Token": csrf_token},
     )
     assert resp.status_code == 200

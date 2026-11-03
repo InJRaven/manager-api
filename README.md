@@ -63,13 +63,35 @@ cp .env.example .env
 - `CANVA_EVENT_SECRET`: Khóa HMAC bí mật dùng để ký và xác thực webhook sự kiện.
 - `TELEGRAM_BOT_TOKEN`: Token bot Telegram lấy từ `@BotFather`.
 - `TELEGRAM_OWNER_IDS`: Telegram ID của Owner (dùng để bootstrap ban đầu).
+- `DATABASE_URL`: PostgreSQL dùng chung, ví dụ `postgresql+psycopg://vhps:<mật khẩu>@vhps-postgres:5432/vhps`. Để trống thì dùng SQLite ở `ADMIN_DB_PATH`.
+
+### Phân quyền (lưu trong database)
+
+| Bảng | Nội dung |
+|---|---|
+| `shops` | Shop (mặc định `TU` – Sếp Tú, `HA` – Sếp Hà) |
+| `roles` | `owner` (Admin chính, thấy mọi shop), `shop_owner` (Chủ shop), `operator` (Nhân viên), `viewer` (Chỉ xem) + vai trò tự tạo |
+| `permissions` | Danh mục quyền (`canva:*`, `family:*`, `users:manage`…) |
+| `role_permissions` | Vai trò nào có quyền gì |
+
+- Mọi tài khoản trừ Admin chính phải thuộc đúng một shop (`users.shop_id`).
+- `/api/auth/me` trả `permissions`, `shop`, `is_super_admin`; family-hub và web dùng danh sách quyền này.
+- Sửa vai trò/quyền (`/api/roles`) và shop (`/api/shops`) chỉ Admin chính làm được. Quyền đổi có hiệu lực ngay ở request kế tiếp.
+- Người có `users:manage` nhưng không phải Admin chính chỉ thấy và tạo tài khoản trong shop của mình.
 
 ### Bước 3: Khởi tạo tài khoản Owner đầu tiên qua CLI
 Trước khi khởi chạy hoặc từ container, tạo tài khoản Owner:
 ```bash
 python -m admin.cli create-user --role owner
+# Tài khoản thuộc shop:
+python -m admin.cli create-user -u sep_tu --role shop_owner --shop TU
 ```
 Nhập username và password khi được hỏi.
+
+Chuyển dữ liệu từ SQLite cũ sang PostgreSQL (chạy một lần, sau khi điền `DATABASE_URL`):
+```bash
+python -m admin.cli copy-from-sqlite data/admin.db
+```
 
 ### Bước 4: Khởi động với Docker Compose
 Đảm bảo mạng Docker `web` đã tồn tại:

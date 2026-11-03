@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 
 from admin.schemas import (
     ErrorResponse,
+    ShopRef,
     SuccessResponse,
     UserCreateRequest,
     UserListItem,
@@ -13,10 +14,67 @@ from admin.schemas import (
 from core.audit import record_audit
 from core.auth import get_client_ip, require_permission
 from core.database import get_db
-from core.models import SessionModel, TelegramLink, User
+from core.models import Role, SessionModel, Shop, TelegramLink, User
+from core.rbac import SUPER_ADMIN_ROLE, is_super_admin
 from core.security import hash_password
 
 router = APIRouter(prefix="/users", tags=["Users"])
+
+
+def _bad_request(message: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
+
+
+def _resolve_role_shop(db: Session, role: str, shop_id: int | None) -> tuple[str, int | None]:
+    """The main admin has no shop; every other role must belong to an active shop."""
+    if not db.query(Role.id).filter(Role.code == role).first():
+        raise _bad_request("Vai trò không tồn tại")
+    if role == SUPER_ADMIN_ROLE:
+        return role, None
+    if shop_id is None:
+        raise _bad_request("Vui lòng chọn shop cho tài khoản này")
+    shop = db.query(Shop).filter(Shop.id == shop_id).first()
+    if not shop or not shop.is_active:
+        raise _bad_request("Shop không tồn tại hoặc đã bị tắt")
+    return role, shop_id
+
+
+def _get_target(db: Session, current_user: User, user_id: int) -> User:
+    """Only the main admin reaches users of every shop; anyone else stays in their own shop."""
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target or (not is_super_admin(current_user) and target.shop_id != current_user.shop_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy người dùng")
+    return target
+
+
+def _scoped_role_shop(db: Session, current_user: User, role: str, shop_id: int | None) -> tuple[str, int | None]:
+    if not is_super_admin(current_user):
+        if role == SUPER_ADMIN_ROLE:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Chỉ Admin chính được cấp vai trò này")
+        shop_id = current_user.shop_id
+    return _resolve_role_shop(db, role, shop_id)
+
+
+def _other_active_admins(db: Session, user_id: int) -> int:
+    return (
+        db.query(User)
+        .filter(User.role == SUPER_ADMIN_ROLE, User.is_active.is_(True), User.id != user_id)
+        .count()
+    )
+
+
+def _to_item(u: User, telegram_linked: bool) -> UserListItem:
+    return UserListItem(
+        id=u.id,
+        username=u.username,
+        role=u.role,
+        shop=ShopRef(id=u.shop.id, code=u.shop.code, name=u.shop.name) if u.shop else None,
+        is_active=u.is_active,
+        totp_enabled=u.totp_enabled,
+        created_at=u.created_at,
+        last_login_at=u.last_login_at,
+        telegram_linked=telegram_linked,
+    )
 
 
 @router.get(
@@ -29,7 +87,10 @@ async def list_users(
     current_user: User = Depends(require_permission("users:manage")),
     db: Session = Depends(get_db),
 ):
-    users = db.query(User).order_by(User.id.asc()).all()
+    query = db.query(User)
+    if not is_super_admin(current_user):
+        query = query.filter(User.shop_id == current_user.shop_id)
+    users = query.order_by(User.id.asc()).all()
     user_ids = [u.id for u in users]
     linked_set = {
         row[0]
@@ -38,19 +99,7 @@ async def list_users(
         .all()
     }
 
-    items = [
-        UserListItem(
-            id=u.id,
-            username=u.username,
-            role=u.role,
-            is_active=u.is_active,
-            totp_enabled=u.totp_enabled,
-            created_at=u.created_at,
-            last_login_at=u.last_login_at,
-            telegram_linked=u.id in linked_set,
-        )
-        for u in users
-    ]
+    items = [_to_item(u, u.id in linked_set) for u in users]
     return UserListResponse(users=items, total=len(items))
 
 
@@ -73,16 +122,13 @@ async def create_user(
             detail="Tên người dùng đã tồn tại trong hệ thống",
         )
 
-    if req.role not in ("owner", "operator", "viewer"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Role không hợp lệ. Chọn: owner, operator, viewer",
-        )
+    role, shop_id = _scoped_role_shop(db, current_user, req.role, req.shop_id)
 
     user = User(
         username=req.username.strip(),
         password_hash=hash_password(req.password),
-        role=req.role,
+        role=role,
+        shop_id=shop_id,
         is_active=True,
     )
     db.add(user)
@@ -96,21 +142,12 @@ async def create_user(
         user_id=current_user.id,
         username=current_user.username,
         target=user.username,
-        payload={"role": user.role},
+        payload={"role": user.role, "shop_id": user.shop_id},
         ip=get_client_ip(request),
         result="success",
     )
 
-    return UserListItem(
-        id=user.id,
-        username=user.username,
-        role=user.role,
-        is_active=user.is_active,
-        totp_enabled=user.totp_enabled,
-        created_at=user.created_at,
-        last_login_at=user.last_login_at,
-        telegram_linked=False,
-    )
+    return _to_item(user, False)
 
 
 @router.patch(
@@ -126,19 +163,33 @@ async def update_user(
     current_user: User = Depends(require_permission("users:manage")),
     db: Session = Depends(get_db),
 ):
-    target_user = db.query(User).filter(User.id == user_id).first()
-    if not target_user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy người dùng")
+    target_user = _get_target(db, current_user, user_id)
 
     if target_user.id == current_user.id and req.is_active is False:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Không thể tự vô hiệu hoá tài khoản của chính mình")
 
-    if req.role is not None:
-        if req.role not in ("owner", "operator", "viewer"):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Role không hợp lệ")
-        target_user.role = req.role
+    if "role" in req.model_fields_set or "shop_id" in req.model_fields_set:
+        new_role = req.role if req.role is not None else target_user.role
+        new_shop = req.shop_id if "shop_id" in req.model_fields_set else target_user.shop_id
+        if target_user.id == current_user.id and new_role != current_user.role:
+            raise _bad_request("Không thể tự đổi vai trò của chính mình")
+        if (
+            target_user.role == SUPER_ADMIN_ROLE
+            and new_role != SUPER_ADMIN_ROLE
+            and not _other_active_admins(db, target_user.id)
+        ):
+            raise _bad_request("Phải còn ít nhất một Admin chính")
+        target_user.role, target_user.shop_id = _scoped_role_shop(db, current_user, new_role, new_shop)
+        # Force a fresh login so the web UI reloads the new role/shop.
+        db.query(SessionModel).filter(SessionModel.user_id == target_user.id).delete()
 
     if req.is_active is not None:
+        if (
+            req.is_active is False
+            and target_user.role == SUPER_ADMIN_ROLE
+            and not _other_active_admins(db, target_user.id)
+        ):
+            raise _bad_request("Phải còn ít nhất một Admin chính")
         target_user.is_active = req.is_active
         if not target_user.is_active:
             # Terminate active sessions
@@ -160,16 +211,7 @@ async def update_user(
     )
 
     link = db.query(TelegramLink).filter(TelegramLink.user_id == target_user.id).first()
-    return UserListItem(
-        id=target_user.id,
-        username=target_user.username,
-        role=target_user.role,
-        is_active=target_user.is_active,
-        totp_enabled=target_user.totp_enabled,
-        created_at=target_user.created_at,
-        last_login_at=target_user.last_login_at,
-        telegram_linked=link is not None,
-    )
+    return _to_item(target_user, link is not None)
 
 
 @router.post(
@@ -185,9 +227,7 @@ async def reset_password(
     current_user: User = Depends(require_permission("users:manage")),
     db: Session = Depends(get_db),
 ):
-    target_user = db.query(User).filter(User.id == user_id).first()
-    if not target_user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy người dùng")
+    target_user = _get_target(db, current_user, user_id)
 
     target_user.password_hash = hash_password(req.new_password)
     # Log out user from all active sessions
@@ -222,9 +262,10 @@ async def delete_user(
     if user_id == current_user.id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Không thể xóa tài khoản của chính mình")
 
-    target_user = db.query(User).filter(User.id == user_id).first()
-    if not target_user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy người dùng")
+    target_user = _get_target(db, current_user, user_id)
+
+    if target_user.role == SUPER_ADMIN_ROLE and not _other_active_admins(db, target_user.id):
+        raise _bad_request("Phải còn ít nhất một Admin chính")
 
     username = target_user.username
     db.delete(target_user)

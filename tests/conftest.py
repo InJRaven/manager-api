@@ -8,7 +8,8 @@ from sqlalchemy.pool import StaticPool
 
 from admin.main import app
 from core.database import Base, get_db
-from core.models import SessionModel, User
+from core.models import SessionModel, Shop, User
+from core.rbac import seed_rbac
 from core.security import generate_csrf_token, generate_session_token, hash_password
 
 test_engine = create_engine(
@@ -53,7 +54,13 @@ def client(db_session):
 
 
 @pytest.fixture
-def seed_users(db_session):
+def shops(db_session):
+    seed_rbac(db_session)
+    return {s.code: s for s in db_session.query(Shop).all()}
+
+
+@pytest.fixture
+def seed_users(db_session, shops):
     owner = User(
         username="owner",
         password_hash=hash_password("Password123!"),
@@ -64,12 +71,14 @@ def seed_users(db_session):
         username="operator",
         password_hash=hash_password("Password123!"),
         role="operator",
+        shop_id=shops["TU"].id,
         is_active=True,
     )
     viewer = User(
         username="viewer",
         password_hash=hash_password("Password123!"),
         role="viewer",
+        shop_id=shops["TU"].id,
         is_active=True,
     )
     db_session.add_all([owner, operator, viewer])

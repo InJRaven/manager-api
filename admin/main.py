@@ -13,6 +13,7 @@ from admin.api.events import router as events_router
 from admin.api.health import router as health_router
 from admin.api.internal import router as internal_router
 from admin.api.notifications import router as notifications_router
+from admin.api.rbac import router as rbac_router
 from admin.api.stream import router as stream_router
 from admin.api.telegram import router as telegram_router
 from admin.api.users import router as users_router
@@ -21,6 +22,7 @@ from core.config import settings
 from core.database import SessionLocal, init_db
 from core.events import cleanup_old_nonces, poll_canva_events_once
 from core.notifications import init_default_notification_settings
+from core.rbac import seed_rbac
 
 logging.basicConfig(
     level=logging.INFO,
@@ -60,10 +62,11 @@ async def maintenance_task():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 1. Startup: DB init and seed defaults
-    logger.info("Initializing SQLite database and tables...")
+    logger.info("Initializing database and tables...")
     init_db()
     db = SessionLocal()
     try:
+        seed_rbac(db)
         init_default_notification_settings(db)
     finally:
         db.close()
@@ -149,6 +152,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 api_prefix = "/api"
 app.include_router(auth_router, prefix=api_prefix)
 app.include_router(users_router, prefix=api_prefix)
+app.include_router(rbac_router, prefix=api_prefix)
 app.include_router(canva_router, prefix=api_prefix)
 app.include_router(audit_router, prefix=api_prefix)
 app.include_router(events_router, prefix=api_prefix)

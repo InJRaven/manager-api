@@ -8,6 +8,7 @@ from admin.schemas import (
     ErrorResponse,
     LoginRequest,
     LoginResponse,
+    ShopRef,
     SuccessResponse,
     TwoFactorSetupResponse,
     TwoFactorVerifyRequest,
@@ -16,14 +17,14 @@ from admin.schemas import (
 from core.audit import record_audit
 from core.auth import (
     CSRF_COOKIE_NAME,
-    ROLE_PERMISSIONS,
     SESSION_COOKIE_NAME,
     SESSION_LIFETIME_HOURS,
     get_client_ip,
     get_current_user,
 )
 from core.database import get_db
-from core.models import SessionModel, TelegramLink, User
+from core.models import Role, SessionModel, TelegramLink, User
+from core.rbac import is_super_admin, user_permissions
 from core.security import (
     check_brute_force,
     generate_csrf_token,
@@ -212,13 +213,17 @@ async def get_me(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    perms = list(ROLE_PERMISSIONS.get(user.role, []))
+    perms = sorted(user_permissions(db, user))
+    role = db.query(Role).filter(Role.code == user.role).first()
     link = db.query(TelegramLink).filter(TelegramLink.user_id == user.id).first()
     return UserProfileResponse(
         id=user.id,
         username=user.username,
         role=user.role,
+        role_name=role.name if role else None,
         permissions=perms,
+        shop=ShopRef(id=user.shop.id, code=user.shop.code, name=user.shop.name) if user.shop else None,
+        is_super_admin=is_super_admin(user),
         totp_enabled=user.totp_enabled,
         is_active=user.is_active,
         created_at=user.created_at,

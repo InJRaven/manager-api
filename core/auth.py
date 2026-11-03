@@ -2,37 +2,11 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from fastapi import Cookie, Depends, Header, HTTPException, Request, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from core.database import get_db
 from core.models import SessionModel, User
-
-ROLE_PERMISSIONS: dict[str, set[str]] = {
-    "owner": {
-        "dashboard:read",
-        "canva:read",
-        "canva:email_reveal",
-        "canva:invite_mutate",
-        "canva:member_mutate",
-        "canva:team_mutate",
-        "canva:admin_mutate",
-        "users:manage",
-        "notifications:manage",
-        "audit:read",
-    },
-    "operator": {
-        "dashboard:read",
-        "canva:read",
-        "canva:email_reveal",
-        "canva:invite_mutate",
-        "canva:member_mutate",
-        "canva:team_mutate",
-    },
-    "viewer": {
-        "dashboard:read",
-        "canva:read",
-    },
-}
+from core.rbac import is_super_admin, user_permissions
 
 SESSION_COOKIE_NAME = "admin_session"
 CSRF_COOKIE_NAME = "csrf_token"
@@ -89,6 +63,11 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="user_inactive_or_deleted",
         )
+    if user.shop is not None and not user.shop.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="shop_inactive",
+        )
 
     # Sliding expiry: extend by 12 hours
     sess.expires_at = now + timedelta(hours=SESSION_LIFETIME_HOURS)
@@ -98,9 +77,8 @@ def get_current_user(
 
 
 def require_permission(permission: str) -> Callable[[User], User]:
-    def dependency(user: User = Depends(get_current_user)) -> User:
-        user_perms = ROLE_PERMISSIONS.get(user.role, set())
-        if permission not in user_perms:
+    def dependency(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
+        if permission not in user_permissions(db, user):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"permission_denied: requires {permission}",
@@ -110,6 +88,15 @@ def require_permission(permission: str) -> Callable[[User], User]:
     return dependency
 
 
+def require_super_admin(user: User = Depends(get_current_user)) -> User:
+    if not is_super_admin(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="permission_denied: requires main admin",
+        )
+    return user
+
+
 def check_user_permission(user: User, permission: str) -> bool:
-    user_perms = ROLE_PERMISSIONS.get(user.role, set())
-    return permission in user_perms
+    db = object_session(user)
+    return db is not None and permission in user_permissions(db, user)
