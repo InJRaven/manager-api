@@ -16,6 +16,28 @@ services:
     networks: [web]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/healthz"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Shared PostgreSQL for the manager apps (auth/roles here; Family Hub later).
+  # Reached as vhps-postgres:5432 on the `web` network; no host port.
+  postgres:
+    image: postgres:17-alpine
+    container_name: vhps-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vhps
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in admin-api/.env}
+      POSTGRES_DB: vhps
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks: [web]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vhps"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   # Opt-in: only starts when COMPOSE_PROFILES=bot is set in .env
   # (requires TELEGRAM_BOT_TOKEN; otherwise it exits and restart-loops).
@@ -35,6 +57,8 @@ services:
 volumes:
   admin_data:
     name: vhps-canva-admin-api_admin_data
+  postgres_data:
+    name: vhps-postgres_data
 
 networks:
   web:
