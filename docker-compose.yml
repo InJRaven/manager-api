@@ -1,7 +1,8 @@
 name: vhps-canva-admin-api
 
 services:
-  api:
+  # Service names are unique across the combined E:/vhps/manager stack.
+  admin-api:
     build: .
     container_name: vhps-canva-admin-api
     restart: unless-stopped
@@ -28,10 +29,12 @@ services:
     volumes:
       - admin_data:/app/data
     networks: [web]
-    depends_on: [api]
+    depends_on: [admin-api]
 
+# Pinned name so the data survives the move to the combined stack.
 volumes:
   admin_data:
+    name: vhps-canva-admin-api_admin_data
 
 networks:
   web:
