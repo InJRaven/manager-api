@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 from typing import Any, NoReturn
 
 import httpx
@@ -35,6 +36,11 @@ DETAIL_TEXT_CODES: tuple[tuple[str, str], ...] = (
 )
 
 
+# Username of the admin behind the current request; sent as X-Actor so the
+# service can record who invited/kicked in its membership history.
+current_actor: ContextVar[str | None] = ContextVar("canva_actor", default=None)
+
+
 class CanvaServiceError(Exception):
     def __init__(self, status_code: int, code: str, message: str, detail: Any = None):
         self.status_code = status_code
@@ -53,6 +59,9 @@ class CanvaClient:
         headers = {}
         if self.api_key:
             headers["X-API-Key"] = self.api_key
+        actor = current_actor.get()
+        if actor:
+            headers["X-Actor"] = actor
         if custom:
             headers.update(custom)
         return headers
@@ -299,12 +308,15 @@ class CanvaClient:
         team_id: str | int,
         user_id: str | None = None,
         email: str | None = None,
+        reason: str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {}
         if user_id:
             payload["user_id"] = user_id
         if email:
             payload["email"] = email
+        if reason:
+            payload["reason"] = reason
         async with httpx.AsyncClient(timeout=45.0) as client:
             try:
                 resp = await client.post(
@@ -502,6 +514,15 @@ class CanvaClient:
                     params={"after": after, "limit": limit},
                     headers=headers,
                 )
+                resp.raise_for_status()
+                return resp.json()
+            except httpx.HTTPStatusError as e:
+                self._handle_error(e)
+
+    async def get_history(self, params: dict[str, Any]) -> dict[str, Any]:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            try:
+                resp = await client.get(f"{self.base_url}/history", params=params, headers=self._headers())
                 resp.raise_for_status()
                 return resp.json()
             except httpx.HTTPStatusError as e:

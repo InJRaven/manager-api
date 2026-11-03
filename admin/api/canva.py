@@ -20,12 +20,19 @@ from admin.schemas import (
     TeamCreateRequest,
 )
 from core.audit import record_audit
-from core.auth import check_user_permission, get_client_ip, require_permission
-from core.canva_client import canva_client
+from core.auth import check_user_permission, get_client_ip, get_current_user, require_permission
+from core.canva_client import canva_client, current_actor
 from core.database import get_db
 from core.models import User
 
-router = APIRouter(prefix="/canva", tags=["Canva"])
+
+async def _set_actor(user: User = Depends(get_current_user)) -> None:
+    # Async on purpose: a sync dependency runs in a worker thread and its
+    # ContextVar change would not reach the endpoint.
+    current_actor.set(user.username)
+
+
+router = APIRouter(prefix="/canva", tags=["Canva"], dependencies=[Depends(_set_actor)])
 
 
 # --- Health & Stock ---
@@ -355,7 +362,7 @@ async def remove_member(
     current_user: User = Depends(require_permission("canva:member_mutate")),
     db: Session = Depends(get_db),
 ):
-    result = await canva_client.remove_member(team_id, user_id=req.user_id, email=req.email)
+    result = await canva_client.remove_member(team_id, user_id=req.user_id, email=req.email, reason=req.reason)
     record_audit(
         db,
         action="canva.member_remove",
@@ -368,6 +375,37 @@ async def remove_member(
         result="success",
     )
     return result
+
+
+@router.get(
+    "/history",
+    operation_id="canva_membership_history",
+    responses={403: {"model": ErrorResponse}},
+)
+async def membership_history(
+    team_id: int | None = Query(default=None),
+    email: str | None = Query(default=None),
+    action: str | None = Query(default=None),
+    pool: list[str] | None = Query(default=None),
+    since: str | None = Query(default=None),
+    until: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(require_permission("canva:history_read")),
+):
+    """Lịch sử mời / vào team / kick / tự rời: chủ team (email + tên), thành viên
+    (email, tên Canva, tên khách), lý do và người thao tác."""
+    params = {
+        "team_id": team_id,
+        "email": email,
+        "action": action,
+        "pool": pool,
+        "since": since,
+        "until": until,
+        "limit": limit,
+        "offset": offset,
+    }
+    return await canva_client.get_history({k: v for k, v in params.items() if v is not None})
 
 
 @router.post(

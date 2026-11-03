@@ -294,6 +294,7 @@ class DeletePendingRequest(BaseModel):
 class RemoveMemberRequest(BaseModel):
     user_id: str | None = None
     email: str | None = None
+    reason: str | None = Field(default=None, max_length=500)
 
 
 class MemberCustomerUpdateRequest(BaseModel):

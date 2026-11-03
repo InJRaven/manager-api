@@ -139,3 +139,42 @@ def test_session_import_masks_cookie_in_audit(client, seed_users, db_session):
     assert audit is not None
     assert "secret_cookie_value_super_confidential" not in audit.payload_masked
     assert "[MASKED]" in audit.payload_masked
+
+
+def test_history_forwards_filters_and_sends_actor(client, seed_users, db_session):
+    viewer = seed_users["viewer"]
+    sess_id, _ = create_user_session(db_session, viewer)
+    client.cookies.set("admin_session", sess_id)
+
+    from core.canva_client import canva_client
+
+    seen = {}
+
+    async def fake_history(params):
+        # Headers built inside the request carry the logged-in username.
+        seen["params"] = params
+        seen["actor"] = canva_client._headers().get("X-Actor")
+        return {"items": [], "total": 0, "limit": 20, "offset": 0}
+
+    with patch("core.canva_client.canva_client.get_history", side_effect=fake_history):
+        resp = client.get("/api/canva/history?action=kicked&pool=PRO&pool=EDU&limit=20")
+    assert resp.status_code == 200, resp.text
+    assert seen["params"] == {"action": "kicked", "pool": ["PRO", "EDU"], "limit": 20, "offset": 0}
+    assert seen["actor"] == "viewer"
+
+
+def test_remove_member_forwards_reason(client, seed_users, db_session):
+    operator = seed_users["operator"]
+    sess_id, csrf = create_user_session(db_session, operator)
+    client.cookies.set("admin_session", sess_id)
+    client.cookies.set("csrf_token", csrf)
+
+    with patch("core.canva_client.canva_client.remove_member", new_callable=AsyncMock) as mock_remove:
+        mock_remove.return_value = {"status": "ok"}
+        resp = client.post(
+            "/api/canva/teams/7/members/remove",
+            json={"email": "a@example.com", "reason": "Hết hạn không gia hạn"},
+            headers={"X-CSRF-Token": csrf},
+        )
+    assert resp.status_code == 200, resp.text
+    mock_remove.assert_called_once_with("7", user_id=None, email="a@example.com", reason="Hết hạn không gia hạn")
