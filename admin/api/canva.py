@@ -6,6 +6,7 @@ from admin.schemas import (
     DeletePendingRequest,
     DirectTeamInviteRequest,
     ErrorResponse,
+    HistoryDeleteRequest,
     InviteCreateRequest,
     InviteCreateResponse,
     ManualResolveRequest,
@@ -406,6 +407,32 @@ async def membership_history(
         "offset": offset,
     }
     return await canva_client.get_history({k: v for k, v in params.items() if v is not None})
+
+
+@router.post(
+    "/history/delete",
+    operation_id="canva_membership_history_delete",
+    responses={403: {"model": ErrorResponse}},
+)
+async def delete_membership_history(
+    req: HistoryDeleteRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:history_delete")),
+    db: Session = Depends(get_db),
+):
+    result = await canva_client.delete_history(req.model_dump(mode="json", exclude_none=True))
+    record_audit(
+        db,
+        action="canva.history_delete",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target="all" if req.all else f"{len(req.ids or [])} rows",
+        payload={"all": req.all, "ids": req.ids, "deleted": result.get("deleted")},
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
 
 
 @router.post(

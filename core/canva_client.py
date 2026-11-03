@@ -528,5 +528,14 @@ class CanvaClient:
             except httpx.HTTPStatusError as e:
                 self._handle_error(e)
 
+    async def delete_history(self, payload: dict[str, Any]) -> dict[str, Any]:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            try:
+                resp = await client.post(f"{self.base_url}/history/delete", json=payload, headers=self._headers())
+                resp.raise_for_status()
+                return resp.json()
+            except httpx.HTTPStatusError as e:
+                self._handle_error(e)
+
 
 canva_client = CanvaClient()

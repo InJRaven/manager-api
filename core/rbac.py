@@ -28,6 +28,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "canva:team_mutate": ("Quét / tạm dừng team", "canva"),
     "canva:admin_mutate": ("Nạp tài khoản Canva, tạo team", "canva"),
     "canva:history_read": ("Xem lịch sử kick / mời", "canva"),
+    "canva:history_delete": ("Xoá lịch sử kick / mời", "canva"),
     "family:read": ("Xem YouTube / Gemini", "family"),
     "family:mutate": ("Thêm / sửa family, member, gia hạn", "family"),
     "family:secret": ("Lưu / xem Pass, 2FA", "family"),

@@ -178,3 +178,23 @@ def test_remove_member_forwards_reason(client, seed_users, db_session):
         )
     assert resp.status_code == 200, resp.text
     mock_remove.assert_called_once_with("7", user_id=None, email="a@example.com", reason="Hết hạn không gia hạn")
+
+
+def test_history_delete_is_main_admin_by_default(client, seed_users, db_session):
+    operator = seed_users["operator"]
+    sess_id, csrf = create_user_session(db_session, operator)
+    client.cookies.set("admin_session", sess_id)
+    client.cookies.set("csrf_token", csrf)
+    resp = client.post("/api/canva/history/delete", json={"all": True}, headers={"X-CSRF-Token": csrf})
+    assert resp.status_code == 403
+
+    owner = seed_users["owner"]
+    sess_id, csrf = create_user_session(db_session, owner)
+    client.cookies.set("admin_session", sess_id)
+    client.cookies.set("csrf_token", csrf)
+    with patch("core.canva_client.canva_client.delete_history", new_callable=AsyncMock) as mock_del:
+        mock_del.return_value = {"status": "ok", "deleted": 3}
+        resp = client.post("/api/canva/history/delete", json={"all": True}, headers={"X-CSRF-Token": csrf})
+    assert resp.status_code == 200, resp.text
+    mock_del.assert_called_once_with({"all": True})
+    assert db_session.query(AuditLog).filter(AuditLog.action == "canva.history_delete").count() == 1

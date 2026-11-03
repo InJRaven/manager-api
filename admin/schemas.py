@@ -256,6 +256,11 @@ class OrderExtendRequest(BaseModel):
     unlimited: bool = False
 
 
+class HistoryDeleteRequest(BaseModel):
+    ids: list[int] | None = Field(default=None, max_length=1000)
+    all: bool = False
+
+
 class CancelRequest(BaseModel):
     pool: str = "canva_default"
 
