@@ -228,6 +228,7 @@ class InviteCreateRequest(BaseModel):
     user_ref: str | None = None
     pool: str = "canva_default"
     run_immediately: bool = False
+    role: str | None = Field(default=None, pattern=r"^[BC]$")  # B = Member, C = Designer
     subscription_days: int | None = Field(default=None, ge=0)
     duration_days: int | None = Field(default=None, ge=0)
 
@@ -291,7 +292,7 @@ class TeamCreateRequest(BaseModel):
 class DirectTeamInviteRequest(BaseModel):
     email: EmailStr
     order_code: str | None = None
-    role: str = "B"
+    role: str = Field(default="B", pattern=r"^[BC]$")
     subscription_days: int | None = Field(default=None, ge=0)
     duration_days: int | None = Field(default=None, ge=0)
 
