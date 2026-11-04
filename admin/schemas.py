@@ -256,6 +256,10 @@ class OrderExtendRequest(BaseModel):
     unlimited: bool = False
 
 
+class TeamPoolUpdateRequest(BaseModel):
+    pool: str = Field(..., min_length=1, max_length=64)
+
+
 class HistoryDeleteRequest(BaseModel):
     ids: list[int] | None = Field(default=None, max_length=1000)
     all: bool = False

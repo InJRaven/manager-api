@@ -19,12 +19,23 @@ from admin.schemas import (
     SessionImportJsonRequest,
     StockResponse,
     TeamCreateRequest,
+    TeamPoolUpdateRequest,
 )
 from core.audit import record_audit
 from core.auth import check_user_permission, get_client_ip, get_current_user, require_permission
 from core.canva_client import canva_client, current_actor
 from core.database import get_db
 from core.models import User
+from core.scope import (
+    allowed_pools,
+    pool_options,
+    require_known_pool,
+    require_order,
+    require_pool,
+    require_super_admin,
+    require_team,
+    scoped_teams,
+)
 
 
 async def _set_actor(user: User = Depends(get_current_user)) -> None:
@@ -47,6 +58,7 @@ async def get_canva_health(
     check_itoken: bool = True,
     current_user: User = Depends(require_permission("canva:read")),
 ):
+    require_pool(current_user, pool)
     return await canva_client.get_health(pool=pool, check_itoken=check_itoken)
 
 
@@ -60,7 +72,22 @@ async def get_canva_stock(
     pool: str = "canva_default",
     current_user: User = Depends(require_permission("canva:read")),
 ):
+    require_pool(current_user, pool)
     return await canva_client.get_stock(pool=pool)
+
+
+@router.get(
+    "/pools",
+    operation_id="canva_get_pools",
+    responses={403: {"model": ErrorResponse}},
+)
+async def get_canva_pools(
+    current_user: User = Depends(require_permission("canva:read")),
+    db: Session = Depends(get_db),
+):
+    """Pools the user may use, labelled by shop (Sếp Tú · PRO ...). Main admin also
+    gets the unassigned PRO / EDU pools."""
+    return {"pools": pool_options(db, current_user)}
 
 
 # --- Sessions (Canva Accounts) ---
@@ -91,6 +118,7 @@ async def import_session_form(
     current_user: User = Depends(require_permission("canva:admin_mutate")),
     db: Session = Depends(get_db),
 ):
+    require_known_pool(db, current_user, pool)
     result = await canva_client.import_session_form(
         raw_cookie=raw_cookie,
         external_team_id=external_team_id,
@@ -125,6 +153,7 @@ async def import_session_json(
     current_user: User = Depends(require_permission("canva:admin_mutate")),
     db: Session = Depends(get_db),
 ):
+    require_known_pool(db, current_user, req.pool)
     result = await canva_client.import_session(req.model_dump(mode="json", exclude_none=True))
     record_audit(
         db,
@@ -151,6 +180,8 @@ async def pause_all_teams(
     current_user: User = Depends(require_permission("canva:team_mutate")),
     db: Session = Depends(get_db),
 ):
+    # An account's teams can belong to several shops.
+    require_super_admin(current_user)
     result = await canva_client.pause_all_teams(account_id)
     record_audit(
         db,
@@ -177,11 +208,17 @@ async def get_canva_teams(
     include_roster: bool = Query(default=False),
     current_user: User = Depends(require_permission("canva:read")),
 ):
-    return await canva_client.get_teams(
+    if pool:
+        require_pool(current_user, pool)
+    result = await canva_client.get_teams(
         pool=pool,
         include_inactive=include_inactive,
         include_roster=include_roster,
     )
+    allowed = allowed_pools(current_user)
+    if allowed is not None and isinstance(result, dict):
+        result = {**result, "teams": [t for t in result.get("teams", []) if t.get("pool") in allowed]}
+    return result
 
 
 @router.post(
@@ -195,6 +232,7 @@ async def create_canva_team(
     current_user: User = Depends(require_permission("canva:admin_mutate")),
     db: Session = Depends(get_db),
 ):
+    require_known_pool(db, current_user, req.pool)
     result = await canva_client.create_team(req.model_dump(mode="json", exclude_none=True))
     record_audit(
         db,
@@ -220,7 +258,14 @@ async def scan_all_teams(
     current_user: User = Depends(require_permission("canva:team_mutate")),
     db: Session = Depends(get_db),
 ):
-    result = await canva_client.scan_all_teams()
+    if allowed_pools(current_user) is None:
+        result = await canva_client.scan_all_teams()
+    else:
+        # Shop users only rescan their own teams.
+        teams = await scoped_teams(current_user)
+        for t in teams:
+            await canva_client.scan_team(t["id"])
+        result = {"status": "ok", "scanned": len(teams)}
     record_audit(
         db,
         action="canva.scan_all",
@@ -244,6 +289,7 @@ async def scan_team(
     current_user: User = Depends(require_permission("canva:team_mutate")),
     db: Session = Depends(get_db),
 ):
+    await require_team(current_user, team_id)
     result = await canva_client.scan_team(team_id)
     record_audit(
         db,
@@ -267,7 +313,38 @@ async def get_team_roster(
     team_id: str,
     current_user: User = Depends(require_permission("canva:read")),
 ):
+    await require_team(current_user, team_id)
     return await canva_client.get_roster(team_id)
+
+
+@router.post(
+    "/teams/{team_id}/pool",
+    operation_id="canva_set_team_pool",
+    responses={400: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+)
+async def set_team_pool(
+    team_id: str,
+    req: TeamPoolUpdateRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:team_mutate")),
+    db: Session = Depends(get_db),
+):
+    """Gán team cho shop (= chuyển sang pool của shop). Chỉ Admin chính."""
+    require_super_admin(current_user)
+    require_known_pool(db, current_user, req.pool)
+    result = await canva_client.set_team_pool(team_id, req.pool)
+    record_audit(
+        db,
+        action="canva.team_pool",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=f"team:{team_id}",
+        payload={"pool": req.pool, "previous_pool": result.get("previous_pool")},
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
 
 
 @router.post(
@@ -282,6 +359,7 @@ async def pause_team(
     current_user: User = Depends(require_permission("canva:team_mutate")),
     db: Session = Depends(get_db),
 ):
+    await require_team(current_user, team_id)
     result = await canva_client.pause_team(team_id, ops_paused=req.ops_paused, reason=req.reason)
     action_name = "canva.team_pause" if req.ops_paused else "canva.team_resume"
     record_audit(
@@ -310,6 +388,7 @@ async def direct_team_invite(
     current_user: User = Depends(require_permission("canva:invite_mutate")),
     db: Session = Depends(get_db),
 ):
+    await require_team(current_user, team_id)
     result = await canva_client.direct_invite(team_id, req.model_dump(mode="json", exclude_none=True))
     record_audit(
         db,
@@ -337,6 +416,7 @@ async def delete_pending_invite(
     current_user: User = Depends(require_permission("canva:member_mutate")),
     db: Session = Depends(get_db),
 ):
+    await require_team(current_user, team_id)
     result = await canva_client.delete_pending_invite(team_id, req.email)
     record_audit(
         db,
@@ -363,6 +443,7 @@ async def remove_member(
     current_user: User = Depends(require_permission("canva:member_mutate")),
     db: Session = Depends(get_db),
 ):
+    await require_team(current_user, team_id)
     result = await canva_client.remove_member(team_id, user_id=req.user_id, email=req.email, reason=req.reason)
     record_audit(
         db,
@@ -396,6 +477,13 @@ async def membership_history(
 ):
     """Lịch sử mời / vào team / kick / tự rời: chủ team (email + tên), thành viên
     (email, tên Canva, tên khách), lý do và người thao tác."""
+    allowed = allowed_pools(current_user)
+    if allowed is not None:
+        if team_id is not None:
+            await require_team(current_user, team_id)
+        pool = sorted(set(pool) & allowed) if pool else sorted(allowed)
+        if not pool:
+            return {"items": [], "total": 0, "limit": limit, "offset": offset}
     params = {
         "team_id": team_id,
         "email": email,
@@ -420,6 +508,8 @@ async def delete_membership_history(
     current_user: User = Depends(require_permission("canva:history_delete")),
     db: Session = Depends(get_db),
 ):
+    # History of every shop lives in one table; only the main admin deletes.
+    require_super_admin(current_user)
     result = await canva_client.delete_history(req.model_dump(mode="json", exclude_none=True))
     record_audit(
         db,
@@ -448,6 +538,7 @@ async def update_member_customer(
     db: Session = Depends(get_db),
 ):
     """Admin-facing customer name for a seat; stored in the service DB only, not on Canva."""
+    await require_team(current_user, team_id)
     payload = req.model_dump(mode="json")
     result = await canva_client.update_member_customer(team_id, payload)
     record_audit(
@@ -476,6 +567,7 @@ async def update_member_expiration(
     current_user: User = Depends(require_permission("canva:member_mutate")),
     db: Session = Depends(get_db),
 ):
+    await require_team(current_user, team_id)
     result = await canva_client.update_member_expiration(team_id, req.model_dump(mode="json", exclude_none=True))
     record_audit(
         db,
@@ -502,11 +594,18 @@ async def get_expiring_members(
     team_id: str | None = Query(default=None),
     current_user: User = Depends(require_permission("canva:read")),
 ):
-    return await canva_client.get_expiring_members(
+    if team_id is not None:
+        await require_team(current_user, team_id)
+    result = await canva_client.get_expiring_members(
         within_days=within_days,
         expired_only=expired_only,
         team_id=team_id,
     )
+    allowed = allowed_pools(current_user)
+    if allowed is not None and isinstance(result, dict):
+        members = [m for m in result.get("members", []) if m.get("pool") in allowed]
+        result = {**result, "members": members, "count": len(members)}
+    return result
 
 
 @router.post(
@@ -519,6 +618,7 @@ async def sweep_expired_members(
     current_user: User = Depends(require_permission("canva:member_mutate")),
     db: Session = Depends(get_db),
 ):
+    require_super_admin(current_user)
     result = await canva_client.sweep_expired_members()
     record_audit(
         db,
@@ -549,13 +649,18 @@ async def get_canva_invites(
     # Enforce permission check for email reveal
     can_reveal = check_user_permission(current_user, "canva:email_reveal")
     effective_reveal = reveal and can_reveal
-    return await canva_client.get_invites(
-        status=status,
-        pool=pool,
-        q=q,
-        limit=limit,
-        reveal=effective_reveal,
-    )
+    allowed = allowed_pools(current_user)
+    if allowed is None:
+        return await canva_client.get_invites(status=status, pool=pool, q=q, limit=limit, reveal=effective_reveal)
+    if pool:
+        require_pool(current_user, pool)
+    # One call per pool of the shop, merged newest first.
+    invites: list = []
+    for p in [pool] if pool else sorted(allowed):
+        res = await canva_client.get_invites(status=status, pool=p, q=q, limit=limit, reveal=effective_reveal)
+        invites += res.get("invites", []) if isinstance(res, dict) else res
+    invites.sort(key=lambda i: i.get("id") or 0, reverse=True)
+    return {"invites": invites[:limit]}
 
 
 @router.post(
@@ -570,6 +675,7 @@ async def create_invite(
     current_user: User = Depends(require_permission("canva:invite_mutate")),
     db: Session = Depends(get_db),
 ):
+    require_pool(current_user, req.pool)
     result = await canva_client.create_invite(req.model_dump(mode="json", exclude_none=True))
     record_audit(
         db,
@@ -594,6 +700,7 @@ async def get_invite_detail(
     order_code: str,
     current_user: User = Depends(require_permission("canva:read")),
 ):
+    await require_order(current_user, order_code)
     return await canva_client.get_invite(order_code)
 
 
@@ -610,6 +717,7 @@ async def reinvite(
     current_user: User = Depends(require_permission("canva:invite_mutate")),
     db: Session = Depends(get_db),
 ):
+    await require_order(current_user, order_code)
     result = await canva_client.reinvite(order_code, req.model_dump(mode="json", exclude_none=True))
     record_audit(
         db,
@@ -637,6 +745,7 @@ async def extend_invite(
     current_user: User = Depends(require_permission("canva:invite_mutate")),
     db: Session = Depends(get_db),
 ):
+    await require_order(current_user, order_code)
     result = await canva_client.extend_invite(order_code, req.model_dump(mode="json", exclude_none=True))
     record_audit(
         db,
@@ -664,6 +773,8 @@ async def cancel_invite(
     current_user: User = Depends(require_permission("canva:invite_mutate")),
     db: Session = Depends(get_db),
 ):
+    await require_order(current_user, order_code)
+    require_pool(current_user, req.pool)
     result = await canva_client.cancel_invite(order_code, pool=req.pool)
     record_audit(
         db,
@@ -691,6 +802,7 @@ async def resolve_invite(
     current_user: User = Depends(require_permission("canva:invite_mutate")),
     db: Session = Depends(get_db),
 ):
+    await require_order(current_user, order_code)
     result = await canva_client.resolve_invite(order_code, resolution=req.resolution, note=req.note)
     record_audit(
         db,

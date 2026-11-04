@@ -7,8 +7,16 @@ from admin.schemas import CanvaEventItem, CanvaEventListResponse, ErrorResponse
 from core.auth import require_permission
 from core.database import get_db
 from core.models import CanvaEvent, User
+from core.scope import allowed_pools
 
 router = APIRouter(prefix="/events", tags=["Events"])
+
+
+def _event_pool(r: CanvaEvent) -> str | None:
+    try:
+        return json.loads(r.payload_json).get("pool")
+    except Exception:
+        return None
 
 
 @router.get(
@@ -33,8 +41,16 @@ async def list_canva_events(
     if after > 0:
         query = query.filter(CanvaEvent.seq > after)
 
-    total = query.count()
-    records = query.order_by(CanvaEvent.seq.desc()).limit(limit).all()
+    allowed = allowed_pools(current_user)
+    if allowed is None:
+        total = query.count()
+        records = query.order_by(CanvaEvent.seq.desc()).limit(limit).all()
+    else:
+        # The pool lives only in the JSON payload; filter the recent window in Python.
+        window = query.order_by(CanvaEvent.seq.desc()).limit(2000).all()
+        matching = [r for r in window if _event_pool(r) in allowed]
+        total = len(matching)
+        records = matching[:limit]
 
     items = []
     for r in records:

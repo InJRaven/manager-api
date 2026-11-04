@@ -519,6 +519,17 @@ class CanvaClient:
             except httpx.HTTPStatusError as e:
                 self._handle_error(e)
 
+    async def set_team_pool(self, team_id: str | int, pool: str) -> dict[str, Any]:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            try:
+                resp = await client.post(
+                    f"{self.base_url}/teams/{team_id}/pool", json={"pool": pool}, headers=self._headers()
+                )
+                resp.raise_for_status()
+                return resp.json()
+            except httpx.HTTPStatusError as e:
+                self._handle_error(e)
+
     async def get_history(self, params: dict[str, Any]) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=15.0) as client:
             try:
