@@ -110,3 +110,37 @@ def test_logout(client, seed_users, db_session):
     # Session deleted from DB
     sess = db_session.query(SessionModel).filter(SessionModel.id == sess_id).first()
     assert sess is None
+
+
+
+def test_remember_me_keeps_30_day_sliding_session(client, seed_users, db_session):
+    from datetime import UTC, datetime, timedelta
+
+    from core.models import SessionModel
+
+    resp = client.post(
+        "/api/auth/login", json={"username": "viewer", "password": "Password123!", "remember": True}
+    )
+    assert resp.status_code == 200, resp.text
+    cookie = resp.headers.get_list("set-cookie")
+    assert any("admin_session=" in c and "Max-Age=2592000" in c for c in cookie)
+    sess = db_session.query(SessionModel).one()
+    assert sess.persistent is True
+
+    # Any authenticated call slides both the DB session and the cookie. (Secure
+    # cookies are not resent over the test client's http://, so set it by hand.)
+    sess.expires_at = datetime.now(UTC) + timedelta(days=1)
+    db_session.commit()
+    client.cookies.set("admin_session", sess.id)
+    me = client.get("/api/auth/me")
+    assert me.status_code == 200
+    assert any("admin_session=" in c and "Max-Age=2592000" in c for c in me.headers.get_list("set-cookie"))
+    db_session.refresh(sess)
+    expires = sess.expires_at if sess.expires_at.tzinfo else sess.expires_at.replace(tzinfo=UTC)
+    assert expires > datetime.now(UTC) + timedelta(days=29)
+
+
+def test_login_without_remember_keeps_12_hours(client, seed_users, db_session):
+    resp = client.post("/api/auth/login", json={"username": "viewer", "password": "Password123!"})
+    assert resp.status_code == 200
+    assert any("Max-Age=43200" in c for c in resp.headers.get_list("set-cookie"))

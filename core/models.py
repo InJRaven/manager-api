@@ -94,6 +94,8 @@ class SessionModel(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
     user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)
     ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # "Ghi nhớ đăng nhập": 30-day sliding session instead of 12 hours.
+    persistent: Mapped[bool] = mapped_column(default=False, nullable=False)
 
     user: Mapped["User"] = relationship(back_populates="sessions")
 

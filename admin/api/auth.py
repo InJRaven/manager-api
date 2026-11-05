@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
@@ -18,9 +18,10 @@ from core.audit import record_audit
 from core.auth import (
     CSRF_COOKIE_NAME,
     SESSION_COOKIE_NAME,
-    SESSION_LIFETIME_HOURS,
     get_client_ip,
     get_current_user,
+    session_lifetime,
+    set_session_cookies,
 )
 from core.database import get_db
 from core.models import Role, SessionModel, TelegramLink, User
@@ -106,12 +107,14 @@ async def login(
     # Create server session
     session_id = generate_session_token()
     csrf_token = generate_csrf_token()
-    expires_at = datetime.now(UTC) + timedelta(hours=SESSION_LIFETIME_HOURS)
+    lifetime = session_lifetime(req.remember)
+    expires_at = datetime.now(UTC) + lifetime
 
     sess = SessionModel(
         id=session_id,
         user_id=user.id,
         expires_at=expires_at,
+        persistent=req.remember,
         user_agent=request.headers.get("user-agent"),
         ip=ip,
     )
@@ -130,24 +133,7 @@ async def login(
 
     # Set cookies
     # Note: Secure flag is True by default for production Caddy TLS
-    response.set_cookie(
-        key=SESSION_COOKIE_NAME,
-        value=session_id,
-        httponly=True,
-        samesite="lax",
-        secure=True,
-        path="/",
-        max_age=SESSION_LIFETIME_HOURS * 3600,
-    )
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,  # Accessible by frontend to attach to X-CSRF-Token header
-        samesite="lax",
-        secure=True,
-        path="/",
-        max_age=SESSION_LIFETIME_HOURS * 3600,
-    )
+    set_session_cookies(response, session_id, csrf_token, lifetime)
 
     return LoginResponse(
         user_id=user.id,

@@ -48,3 +48,7 @@ def _add_missing_columns():
     if "shop_id" not in cols:
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE users ADD COLUMN shop_id INTEGER REFERENCES shops(id)"))
+    cols = {c["name"] for c in inspect(engine).get_columns("sessions")}
+    if "persistent" not in cols:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE sessions ADD COLUMN persistent BOOLEAN NOT NULL DEFAULT FALSE"))

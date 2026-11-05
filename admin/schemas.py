@@ -22,6 +22,8 @@ class LoginRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=64)
     password: str = Field(..., min_length=6, max_length=128)
     totp_code: str | None = Field(default=None, max_length=10)
+    # "Ghi nhớ đăng nhập": keep the session for 30 days (sliding) instead of 12 hours.
+    remember: bool = False
 
 
 class LoginResponse(BaseModel):

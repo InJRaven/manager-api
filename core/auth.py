@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from fastapi import Cookie, Depends, Header, HTTPException, Request, status
+from fastapi import Cookie, Depends, Header, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session, object_session
 
 from core.database import get_db
@@ -12,6 +12,35 @@ SESSION_COOKIE_NAME = "admin_session"
 CSRF_COOKIE_NAME = "csrf_token"
 CSRF_HEADER_NAME = "X-CSRF-Token"
 SESSION_LIFETIME_HOURS = 12
+REMEMBER_LIFETIME_DAYS = 30
+
+
+def session_lifetime(persistent: bool) -> timedelta:
+    return timedelta(days=REMEMBER_LIFETIME_DAYS) if persistent else timedelta(hours=SESSION_LIFETIME_HOURS)
+
+
+def set_session_cookies(response: Response, session_id: str, csrf_token: str | None, lifetime: timedelta) -> None:
+    """Session cookie (HttpOnly) + double-submit CSRF cookie, both expiring with the session."""
+    max_age = int(lifetime.total_seconds())
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=session_id,
+        httponly=True,
+        samesite="lax",
+        secure=True,
+        path="/",
+        max_age=max_age,
+    )
+    if csrf_token:
+        response.set_cookie(
+            key=CSRF_COOKIE_NAME,
+            value=csrf_token,
+            httponly=False,  # read by the frontend for the X-CSRF-Token header
+            samesite="lax",
+            secure=True,
+            path="/",
+            max_age=max_age,
+        )
 
 
 def get_client_ip(request: Request) -> str:
@@ -25,6 +54,7 @@ def get_client_ip(request: Request) -> str:
 
 def get_current_user(
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
     admin_session: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
     csrf_token_cookie: str | None = Cookie(default=None, alias=CSRF_COOKIE_NAME),
@@ -69,9 +99,12 @@ def get_current_user(
             detail="shop_inactive",
         )
 
-    # Sliding expiry: extend by 12 hours
-    sess.expires_at = now + timedelta(hours=SESSION_LIFETIME_HOURS)
+    # Sliding expiry: extend the session and the browser cookies together, so an
+    # active user is never logged out by a cookie that expired on its own.
+    lifetime = session_lifetime(sess.persistent)
+    sess.expires_at = now + lifetime
     db.commit()
+    set_session_cookies(response, admin_session, csrf_token_cookie, lifetime)
 
     return user
 
