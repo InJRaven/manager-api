@@ -1,10 +1,12 @@
 """Which Canva pools (and so which teams, orders and history) a user may see.
 
-Each shop owns one pool per plan, named `<SHOP_CODE>_<KIND>` (e.g. TU_PRO,
-HA_EDU); assigning a team to a shop means putting it in one of those pools,
-and the service then only places that shop's orders in its teams. Pools not
-owned by any shop (the original PRO / EDU) are "unassigned" and visible to the
-main admin only. Out-of-scope teams and orders answer 404, as if absent.
+Each shop owns one pool named after its code (e.g. TU, HA); Pro and Edu
+teams differ only in seat count, so they share it. Assigning a team to a shop
+means putting it in that pool, and the service then only places that shop's
+orders in its teams. Rows created before the merge may still carry
+`<SHOP>_PRO` / `<SHOP>_EDU`; they still belong to the shop. Pools of no shop
+(UNASSIGNED, the original PRO / EDU) are visible to the main admin only.
+Out-of-scope teams and orders answer 404, as if absent.
 """
 
 from typing import Any
@@ -16,12 +18,18 @@ from core.canva_client import canva_client
 from core.models import Shop, User
 from core.rbac import is_super_admin
 
-POOL_KINDS = ("PRO", "EDU")
-UNASSIGNED_POOLS = POOL_KINDS
+UNASSIGNED_POOL = "UNASSIGNED"
+# Pool names from before Pro and Edu were merged into one pool per shop.
+LEGACY_KINDS = ("PRO", "EDU")
 
 
-def shop_pool(shop_code: str, kind: str) -> str:
-    return f"{shop_code}_{kind}"
+def shop_pool(shop_code: str) -> str:
+    return shop_code
+
+
+def shop_pools(shop_code: str) -> set[str]:
+    """The shop's pool plus the pre-merge names that may remain on old rows."""
+    return {shop_code} | {f"{shop_code}_{k}" for k in LEGACY_KINDS}
 
 
 def allowed_pools(user: User) -> set[str] | None:
@@ -30,7 +38,7 @@ def allowed_pools(user: User) -> set[str] | None:
         return None
     if user.shop is None or not user.shop.is_active:
         return set()
-    return {shop_pool(user.shop.code, k) for k in POOL_KINDS}
+    return shop_pools(user.shop.code)
 
 
 def pool_options(db: Session, user: User) -> list[dict[str, Any]]:
@@ -41,20 +49,24 @@ def pool_options(db: Session, user: User) -> list[dict[str, Any]]:
         shops = [user.shop] if user.shop is not None and user.shop.is_active else []
     options = [
         {
-            "pool": shop_pool(s.code, k),
-            "kind": k,
+            "pool": shop_pool(s.code),
+            "kind": "shop",
             "shop_code": s.code,
             "shop_name": s.name,
-            "label": f"{s.name} · {k}",
+            "label": s.name,
         }
         for s in shops
-        for k in POOL_KINDS
     ]
     if is_super_admin(user):
-        options += [
-            {"pool": k, "kind": k, "shop_code": None, "shop_name": None, "label": f"Chưa gán shop · {k}"}
-            for k in UNASSIGNED_POOLS
-        ]
+        options.append(
+            {
+                "pool": UNASSIGNED_POOL,
+                "kind": "unassigned",
+                "shop_code": None,
+                "shop_name": None,
+                "label": "Chưa gán shop",
+            }
+        )
     return options
 
 
