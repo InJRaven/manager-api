@@ -314,6 +314,11 @@ class MemberCustomerUpdateRequest(BaseModel):
     customer_name: str | None = Field(default=None, max_length=200)
 
 
+class MemberJoinedAtUpdateRequest(BaseModel):
+    email: str
+    joined_at: datetime
+
+
 class MemberExpirationUpdateRequest(BaseModel):
     email: str
     subscription_days: int | None = Field(default=None, ge=0)

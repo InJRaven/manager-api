@@ -329,6 +329,19 @@ class CanvaClient:
             except httpx.HTTPStatusError as e:
                 self._handle_error(e)
 
+    async def update_member_joined_at(self, team_id: str | int, payload: dict[str, Any]) -> dict[str, Any]:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            try:
+                resp = await client.post(
+                    f"{self.base_url}/teams/{team_id}/members/joined-at",
+                    json=payload,
+                    headers=self._headers(),
+                )
+                resp.raise_for_status()
+                return resp.json()
+            except httpx.HTTPStatusError as e:
+                self._handle_error(e)
+
     async def update_member_customer(self, team_id: str | int, payload: dict[str, Any]) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=30.0) as client:
             try:

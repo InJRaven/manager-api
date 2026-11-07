@@ -11,6 +11,7 @@ from admin.schemas import (
     InviteCreateResponse,
     ManualResolveRequest,
     MemberCustomerUpdateRequest,
+    MemberJoinedAtUpdateRequest,
     MemberExpirationUpdateRequest,
     OpsPauseRequest,
     OrderExtendRequest,
@@ -544,6 +545,36 @@ async def update_member_customer(
     record_audit(
         db,
         action="canva.member_customer",
+        channel="web",
+        user_id=current_user.id,
+        username=current_user.username,
+        target=f"team:{team_id}, email:{req.email}",
+        payload=payload,
+        ip=get_client_ip(request),
+        result="success",
+    )
+    return result
+
+
+@router.post(
+    "/teams/{team_id}/members/joined-at",
+    operation_id="canva_update_member_joined_at",
+    responses={400: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+)
+async def update_member_joined_at(
+    team_id: str,
+    req: MemberJoinedAtUpdateRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("canva:member_mutate")),
+    db: Session = Depends(get_db),
+):
+    """Real join date checked by an admin; derived expiries follow it."""
+    await require_team(current_user, team_id)
+    payload = req.model_dump(mode="json")
+    result = await canva_client.update_member_joined_at(team_id, payload)
+    record_audit(
+        db,
+        action="canva.member_joined_at",
         channel="web",
         user_id=current_user.id,
         username=current_user.username,
